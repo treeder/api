@@ -43,7 +43,7 @@ export class API {
     headers = mergeHeaders(this.options.headers, headers)
 
     if (!hasHeader(headers, 'content-type')) {
-      headers['Content-Type'] = 'application/json'
+      setHeader(headers, 'Content-Type', 'application/json')
     }
 
     if (!hasExplicitAuth) {

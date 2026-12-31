@@ -161,6 +161,80 @@ export async function credentialsAndCookies() {
       lastCall().init.headers['Authorization'] === 'Cookie explicit-sess',
       'sessionCookie option should take precedence over getToken and document.cookie',
     )
+
+    // 8. Case-insensitive header merging, overrides, and FormData content-type stripping
+    const authKeys = (hdrs) => Object.keys(hdrs).filter((k) => k.toLowerCase() === 'authorization')
+    const contentTypeKeys = (hdrs) => Object.keys(hdrs).filter((k) => k.toLowerCase() === 'content-type')
+
+    await headerClient.fetch('https://example.com/mixed-case-auth', {
+      headers: { authorization: 'Bearer lower-token' },
+    })
+    assert(
+      authKeys(lastCall().init.headers).length === 1,
+      'mixed-case per-call authorization should replace instance Authorization without duplicates',
+    )
+    assert(
+      lastCall().init.headers['authorization'] === 'Bearer lower-token',
+      'mixed-case per-call authorization value should win',
+    )
+
+    const lowerAuthClient = new API({
+      headers: { authorization: 'apiKey lower-inst', 'content-type': 'application/vnd.api+json' },
+    })
+    await lowerAuthClient.fetch('https://example.com/lower-inst-auth')
+    assert(
+      authKeys(lastCall().init.headers).length === 1 &&
+        lastCall().init.headers['authorization'] === 'apiKey lower-inst',
+      'lowercase instance authorization should not be overwritten by document.cookie',
+    )
+    assert(
+      contentTypeKeys(lastCall().init.headers).length === 1 &&
+        lastCall().init.headers['content-type'] === 'application/vnd.api+json',
+      'lowercase content-type should be preserved without adding duplicate Content-Type',
+    )
+
+    await lowerAuthClient.fetch('https://example.com/lower-auth-session-cookie', {
+      sessionCookie: 'override-sess',
+    })
+    assert(
+      authKeys(lastCall().init.headers).length === 1 &&
+        lastCall().init.headers['Authorization'] === 'Cookie override-sess',
+      'sessionCookie should replace lowercase instance authorization without duplicates',
+    )
+
+    const lowerAuthTokenClient = new API({
+      headers: { authorization: 'apiKey lower-inst' },
+      getToken: async () => 'jwt-override',
+    })
+    await lowerAuthTokenClient.fetch('https://example.com/lower-auth-get-token')
+    assert(
+      authKeys(lastCall().init.headers).length === 1 &&
+        lastCall().init.headers['Authorization'] === 'Bearer jwt-override',
+      'getToken should replace lowercase instance authorization without duplicates',
+    )
+
+    const fd1 = new FormData()
+    fd1.append('file', 'data')
+    await lowerAuthClient.fetch('https://example.com/formdata-opt', {
+      method: 'POST',
+      formData: fd1,
+    })
+    assert(
+      contentTypeKeys(lastCall().init.headers).length === 0,
+      'formData option should strip lowercase content-type header',
+    )
+
+    const fd2 = new FormData()
+    fd2.append('file', 'data')
+    await defaultClient.fetch('https://example.com/formdata-body', {
+      method: 'POST',
+      headers: { 'content-type': 'multipart/form-data' },
+      body: fd2,
+    })
+    assert(
+      contentTypeKeys(lastCall().init.headers).length === 0,
+      'FormData body should strip lowercase content-type header',
+    )
   } finally {
     globalThis.fetch = originalFetch
     if (hasOriginalDocument) {

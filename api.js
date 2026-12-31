@@ -40,7 +40,7 @@ export class API {
     const effectiveCredentials = credentials !== undefined ? credentials : this.options.credentials
     const hasExplicitAuth = hasHeader(headers, 'authorization')
 
-    headers = { ...this.options.headers, ...headers }
+    headers = mergeHeaders(this.options.headers, headers)
 
     if (!hasHeader(headers, 'content-type')) {
       headers['Content-Type'] = 'application/json'
@@ -52,11 +52,11 @@ export class API {
       // Auth precedence: explicit Authorization header -> sessionCookie -> getToken() -> legacy non-HttpOnly 'session' cookie.
       if (sessionCookie && sessionCookie !== '') {
         // deprecated, should just pass in headers
-        headers['Authorization'] = `Cookie ${sessionCookie}`
+        setHeader(headers, 'Authorization', `Cookie ${sessionCookie}`)
       } else if (this.options.getToken) {
         // deprecated, use constructor headers
         let token = await this.options.getToken()
-        if (token) headers['Authorization'] = 'Bearer ' + token
+        if (token) setHeader(headers, 'Authorization', 'Bearer ' + token)
       } else if (
         !hasHeader(headers, 'authorization') &&
         effectiveCredentials !== 'omit' &&
@@ -66,7 +66,7 @@ export class API {
         // cleanly no-ops when 'session' is HttpOnly (not visible in document.cookie).
         let c = getCookie('session')
         if (c) {
-          headers['Authorization'] = `Cookie ${c}`
+          setHeader(headers, 'Authorization', `Cookie ${c}`)
         }
       }
     }
@@ -194,6 +194,23 @@ function deleteHeader(headers, name) {
       delete headers[k]
     }
   }
+}
+
+function setHeader(headers, name, value) {
+  deleteHeader(headers, name)
+  headers[name] = value
+}
+
+function mergeHeaders(base, override) {
+  const merged = {}
+  for (const source of [base, override]) {
+    if (!source) continue
+    for (const [k, v] of Object.entries(source)) {
+      deleteHeader(merged, k)
+      merged[k] = v
+    }
+  }
+  return merged
 }
 
 class APIError extends Error {

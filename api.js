@@ -5,7 +5,8 @@ export class API {
   /**
    * @param {*} options
    * @param {string} options.apiURL - The base URL for the API
-   * @param {function} options.headers - Header fields that you want to add to every request, like Authorization
+   * @param {Object} options.headers - Header fields that you want to add to every request, like Authorization
+   * @param {RequestCredentials} options.credentials - Optional fetch credentials mode ('same-origin', 'include', 'omit')
    */
   constructor(options = {}) {
     this.options = options
@@ -19,34 +20,36 @@ export class API {
    * And it will stringify and parse JSON.
    *
    * @param url - either a full URL or a path that will be appended to the apiURL option
+   * @param options - request options (method, body, formData, headers, credentials, raw, sessionCookie)
    */
   async fetch(url, options = {}) {
     let {
       method = 'GET',
       body = {},
       formData = null,
-      headers = {
-        'Content-Type': 'application/json',
-      },
+      headers = {},
       sessionCookie = '',
       raw = false,
+      credentials,
     } = options
 
     // console.log("options:", options)
 
     method = method.toUpperCase()
 
-    if (!headers['Content-Type']) {
+    const effectiveCredentials = credentials !== undefined ? credentials : this.options.credentials
+    const hasExplicitAuth = hasHeader(headers, 'authorization')
+
+    headers = { ...this.options.headers, ...headers }
+
+    if (!hasHeader(headers, 'content-type')) {
       headers['Content-Type'] = 'application/json'
     }
 
-    if (!headers['Authorization']) {
-      // Cookie notes: cookies aren't passed in fetch by default: https://developer.mozilla.org/en-US/docs/Web/API/Fetch_API/Using_Fetch
-      // So we're doing some different various things here: explicity -> getToken() function -> 'session' cookie
-      if (this.options.headers) {
-        // if the options have headers, we assume they are already set
-        headers = { ...this.options.headers, ...headers }
-      }
+    if (!hasExplicitAuth) {
+      // Modern fetch() sends cookies automatically for same-origin requests (credentials: 'same-origin').
+      // For cross-origin HttpOnly cookie auth, pass credentials: 'include' (and configure CORS on the server).
+      // Auth precedence: explicit Authorization header -> sessionCookie -> getToken() -> legacy non-HttpOnly 'session' cookie.
       if (sessionCookie && sessionCookie !== '') {
         // deprecated, should just pass in headers
         headers['Authorization'] = `Cookie ${sessionCookie}`
@@ -54,15 +57,16 @@ export class API {
         // deprecated, use constructor headers
         let token = await this.options.getToken()
         if (token) headers['Authorization'] = 'Bearer ' + token
-      } else {
-        if (typeof window !== 'undefined') {
-          // running in browser
-          let c = getCookie('session') || getCookie('session')
-          if (c) {
-            headers['Authorization'] = `Cookie ${c}`
-          }
-        } else {
-          // not running in browser
+      } else if (
+        !hasHeader(headers, 'authorization') &&
+        effectiveCredentials !== 'omit' &&
+        typeof document !== 'undefined'
+      ) {
+        // Legacy fallback for apps using non-HttpOnly 'session' cookies;
+        // cleanly no-ops when 'session' is HttpOnly (not visible in document.cookie).
+        let c = getCookie('session')
+        if (c) {
+          headers['Authorization'] = `Cookie ${c}`
         }
       }
     }
@@ -72,14 +76,17 @@ export class API {
       method: method,
       headers: headers,
     }
+    if (effectiveCredentials) {
+      data.credentials = effectiveCredentials
+    }
     url = url.startsWith('http') ? url : apiURL + url
     // console.log("calling api:", url)
     if (formData) {
       data.body = formData
-      delete headers['Content-Type'] // see https://github.com/github/fetch/issues/505#issuecomment-293064470
+      deleteHeader(headers, 'content-type') // see https://github.com/github/fetch/issues/505#issuecomment-293064470
     } else if (body instanceof FormData) {
       data.body = body
-      delete headers['Content-Type']
+      deleteHeader(headers, 'content-type')
     } else if (!(method === 'GET' || method === 'HEAD')) {
       if (body) {
         data.body = JSON.stringify(body)
@@ -155,6 +162,8 @@ let apiURL = defaultAPI.options.apiURL
 /**
  * // options:
  * @param apiURL = '' // set an API prefix so you don't have to pass in the full URL each time
+ * @param headers = {} // headers to add to every request
+ * @param credentials = undefined // optional fetch credentials mode ('same-origin', 'include', 'omit')
  * @param getToken = null // you can set this and the it MUST have a getToken() function that returns a promise. This will be passed in as a Bearer token.
  */
 export function apiInit(options = {}) {
@@ -163,9 +172,28 @@ export function apiInit(options = {}) {
 }
 
 export function getCookie(name) {
+  if (typeof document === 'undefined' || !document.cookie) {
+    return undefined
+  }
   const value = `; ${document.cookie}`
   const parts = value.split(`; ${name}=`)
   if (parts.length === 2) return parts.pop().split(';').shift()
+}
+
+function hasHeader(headers, name) {
+  if (!headers) return false
+  const lower = name.toLowerCase()
+  return Object.keys(headers).some((k) => k.toLowerCase() === lower && Boolean(headers[k]))
+}
+
+function deleteHeader(headers, name) {
+  if (!headers) return
+  const lower = name.toLowerCase()
+  for (const k of Object.keys(headers)) {
+    if (k.toLowerCase() === lower) {
+      delete headers[k]
+    }
+  }
 }
 
 class APIError extends Error {

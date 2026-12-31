@@ -59,6 +59,18 @@ Add headers to the API instance that will be used for all subsequent calls.
 apiInit({ headers: { Authorization: `apiKey ${process.env.API_KEY}` } })
 ```
 
+#### HttpOnly Cookie Authentication
+
+Same-origin `HttpOnly` session cookies are sent automatically by `fetch()` (browser default `credentials: 'same-origin'`), so no extra configuration is required.
+
+For cross-origin APIs using `HttpOnly` cookies, set `credentials: 'include'` on the instance or per request (and ensure your API responds with `Access-Control-Allow-Credentials: true` and an explicit `Access-Control-Allow-Origin`):
+
+```js
+apiInit({ apiURL: 'https://api.example.com', credentials: 'include' })
+// or per request:
+let r = await api('https://api.example.com/v1/me', { credentials: 'include' })
+```
+
 ## Multiple APIs
 
 If you have different API's you are talking to, you can create new instances:
